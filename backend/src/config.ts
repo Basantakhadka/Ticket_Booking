@@ -10,5 +10,4 @@ export const config = {
     password: process.env.DB_PASSWORD,
   },
   corsOrigin: process.env.CORS_ORIGIN ?? "http://localhost:5173",
-  paymentFailureRate: Number(process.env.PAYMENT_FAILURE_RATE ?? 0.1),
 };

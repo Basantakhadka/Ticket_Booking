@@ -32,7 +32,7 @@ export function ConfirmBookingPage() {
       const result = await createBooking(draft!.items, customer, idemKey.current);
       navigate(`/booking/${result.bookingId}`, { replace: true });
     } catch (err) {
-      // payment failed or sold out, so the next try needs a new key
+      // sold out or rejected, so the next try needs a new key
       if (err instanceof ApiError && err.status < 500) idemKey.current = crypto.randomUUID();
       setError(err instanceof Error ? err.message : "Booking failed");
       setBusy(false);

@@ -1,7 +1,6 @@
 import { pool, withTransaction } from "../../db/pool.js";
 import { HttpError } from "../../middleware/errors.js";
 import { TIERS, type TierCode } from "../../domain/tiers.js";
-import { simulatePayment } from "./payment.js";
 
 export interface BookingRequest {
   userId: string;
@@ -17,9 +16,33 @@ export interface BookingResult {
   replayed: boolean;
 }
 
-// Books everything in one transaction. Tickets are locked with FOR UPDATE SKIP LOCKED so two
-// people can never get the same ticket, and a failed payment rolls the whole booking back.
+// Thrown inside a transaction when SKIP LOCKED found too few free tickets only because other
+// in-flight transactions currently hold them. They may still roll back, so this is retryable.
+class ContentionError extends Error {}
+
+const MAX_ATTEMPTS = 4;
+
+// Public entry point. Retries the transaction a few times (with jittered backoff) when a
+// shortage is only caused by lock contention, so users don't see a false "sold out".
+// Safe to retry: each attempt is a fresh transaction and the idempotency key still applies.
 export async function createBooking(req: BookingRequest): Promise<BookingResult> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await attemptBooking(req);
+    } catch (err) {
+      if (!(err instanceof ContentionError)) throw err;
+      if (attempt >= MAX_ATTEMPTS) {
+        // Still contended after retries: tell the client to retry shortly instead of "sold out".
+        throw new HttpError(503, "BUSY_RETRY", "High demand right now, please try again");
+      }
+      await new Promise((r) => setTimeout(r, 20 * attempt + Math.random() * 30));
+    }
+  }
+}
+
+// Books everything in one transaction. Tickets are locked with FOR UPDATE SKIP LOCKED so two
+// people can never get the same ticket, and any failure rolls the whole booking back.
+async function attemptBooking(req: BookingRequest): Promise<BookingResult> {
   // merge repeated tiers and sort them so concurrent bookings lock in the same order
   const merged = new Map<TierCode, number>();
   for (const i of req.items) merged.set(i.tier, (merged.get(i.tier) ?? 0) + i.quantity);
@@ -75,6 +98,13 @@ export async function createBooking(req: BookingRequest): Promise<BookingResult>
         [tier, quantity],
       );
       if (picked.rowCount! < quantity) {
+        // Too few unlocked rows. Is it really sold out, or are free tickets just locked by
+        // other in-flight transactions? Plain (non-locking) count sees both kinds as free.
+        const { rows } = await db.query<{ n: number }>(
+          `SELECT COUNT(*)::int AS n FROM tickets WHERE tier=$1 AND booking_id IS NULL`,
+          [tier],
+        );
+        if (rows[0].n >= quantity) throw new ContentionError(); // transient -> retry
         throw new HttpError(409, "INSUFFICIENT_INVENTORY", `Not enough ${tier} tickets available`);
       }
       await db.query(`UPDATE tickets SET booking_id=$1 WHERE id = ANY($2::bigint[])`, [
@@ -83,9 +113,6 @@ export async function createBooking(req: BookingRequest): Promise<BookingResult>
       ]);
     }
 
-    if (!(await simulatePayment(totalCents))) {
-      throw new HttpError(402, "PAYMENT_FAILED", "Payment failed, you have not been charged");
-    }
     console.log(
       `[booking] saved ${bookingId} ${req.customer.email} ${req.customer.country} ${items.map((i) => `${i.quantity}x${i.tier}`).join(",")} total=${totalCents}c`,
     );
