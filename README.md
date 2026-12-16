@@ -57,6 +57,34 @@ Each physical ticket is a row in `tickets` (`booking_id IS NULL` = available). A
 
 `backend/src/modules/booking/booking.concurrency.test.ts` fires more concurrent requests than there are VIP tickets and asserts no oversell.
 
+### Race condition walkthrough (one ticket left, two buyers)
+
+Naive approach (check-then-act), which is what we avoid:
+
+```
+A: SELECT free ticket  -> #50          B: SELECT free ticket -> #50   (both see it free)
+A: UPDATE #50 -> A                     B: UPDATE #50 -> B             (B overwrites A: double-booked)
+```
+
+This code:
+
+```
+A: BEGIN; SELECT ... FOR UPDATE SKIP LOCKED  -> locks #50, returns [#50]
+B: BEGIN; SELECT ... FOR UPDATE SKIP LOCKED  -> #50 is locked, skipped, returns []
+B: plain count shows 1 free -> contention -> rolls back, retries shortly
+A: UPDATE #50 SET booking_id=A; COMMIT       -> lock released
+B (retry): count is 0 -> 409 INSUFFICIENT_INVENTORY (a correct "sold out")
+```
+
+Layers of protection, each independent:
+
+1. **Row lock** (`FOR UPDATE SKIP LOCKED`) makes claiming a ticket mutually exclusive.
+2. **Guarded update** (`WHERE booking_id IS NULL`, row count checked) aborts the booking if a ticket was somehow already taken.
+3. **Transaction**: partial claims are rolled back, so no half-filled orders.
+4. **Idempotency**: a DB `UNIQUE` constraint stops duplicate bookings from retries or double-clicks.
+
+Try it: `cd backend && npm test` (more concurrent buyers than VIP tickets; asserts sold == tickets removed from stock), or `npm run loadtest -- 300 100 http://localhost:4000` against 100 GA tickets: exactly 100 succeed.
+
 ## Trade-offs and decisions
 
 - **Postgres row-per-ticket vs counters**: row locking makes "same ticket" literal and is simple to reason about. Counters (`UPDATE ... SET available = available - n WHERE available >= n`) are cheaper for pure GA at huge scale; hot-row contention is the cost.

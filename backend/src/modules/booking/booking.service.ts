@@ -56,6 +56,9 @@ async function attemptBooking(req: BookingRequest): Promise<BookingResult> {
   );
 
   return withTransaction(async (db) => {
+    // Idempotency guard: the UNIQUE (user_id, idempotency_key) constraint is enforced by the
+    // database, so even two simultaneous retries of the same request can only create one
+    // booking; the loser sees ON CONFLICT DO NOTHING (0 rows) and returns the original.
     const ins = await db.query<{ id: string }>(
       `INSERT INTO bookings (user_id, idempotency_key, total_cents, customer_name, email, phone, country)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -92,6 +95,15 @@ async function attemptBooking(req: BookingRequest): Promise<BookingResult> {
     const bookingId = ins.rows[0].id;
 
     for (const { tier, quantity } of items) {
+      // ---- DOUBLE-BOOKING PREVENTION (the critical section) ----
+      // Race: two requests both want the last ticket. A naive "SELECT free; then UPDATE" lets
+      // both read it as free and both claim it (check-then-act).
+      // Fix: the SELECT itself takes a row lock (FOR UPDATE). The first transaction to lock
+      // ticket #N owns it until COMMIT/ROLLBACK. SKIP LOCKED makes every other transaction
+      // pass over locked rows instead of waiting, so no two transactions ever hold the same
+      // row, and they spread across different free tickets without queueing.
+      // ORDER BY id gives a stable pick order; tiers are processed in sorted order above, so
+      // concurrent multi-tier orders acquire locks in the same sequence (no deadlocks).
       const picked = await db.query<{ id: string }>(
         `SELECT id FROM tickets WHERE tier=$1 AND booking_id IS NULL
          ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`,
@@ -107,10 +119,16 @@ async function attemptBooking(req: BookingRequest): Promise<BookingResult> {
         if (rows[0].n >= quantity) throw new ContentionError(); // transient -> retry
         throw new HttpError(409, "INSUFFICIENT_INVENTORY", `Not enough ${tier} tickets available`);
       }
-      await db.query(`UPDATE tickets SET booking_id=$1 WHERE id = ANY($2::bigint[])`, [
-        bookingId,
-        picked.rows.map((r) => r.id),
-      ]);
+      // We hold the row locks, so this update cannot race. The `booking_id IS NULL` predicate
+      // is defense in depth: if a ticket were ever already taken, the row count would fall
+      // short and we abort (rolling back the whole booking) rather than overwrite it.
+      const claimed = await db.query(
+        `UPDATE tickets SET booking_id=$1 WHERE id = ANY($2::bigint[]) AND booking_id IS NULL`,
+        [bookingId, picked.rows.map((r) => r.id)],
+      );
+      if (claimed.rowCount !== quantity) {
+        throw new Error(`ticket claim mismatch for ${tier}: expected ${quantity}, got ${claimed.rowCount}`);
+      }
     }
 
     console.log(
