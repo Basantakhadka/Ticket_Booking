@@ -1,0 +1,9 @@
+body { font-family: system-ui, sans-serif; background: #f6f7f9; margin: 0; }
+main { max-width: 480px; margin: 3rem auto; background: #fff; padding: 1.5rem; border-radius: 8px; box-shadow: 0 1px 4px #0002; }
+.tiers { list-style: none; padding: 0; }
+.tier { display: flex; justify-content: space-between; align-items: center; padding: .75rem 0; border-bottom: 1px solid #eee; }
+.tier input { width: 4rem; padding: .3rem; }
+.muted { color: #666; font-size: .9rem; } .sold-out { color: #b00020; font-size: .9rem; }
+button { width: 100%; padding: .7rem; font-size: 1rem; border: 0; border-radius: 6px; background: #2457f5; color: #fff; cursor: pointer; }
+button:disabled { background: #aab; cursor: not-allowed; }
+.error { color: #b00020; } .success { color: #0a7a2f; }
