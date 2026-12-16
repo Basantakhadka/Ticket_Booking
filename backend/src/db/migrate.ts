@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { pool } from "./pool.js";
 import { TIERS } from "../domain/tiers.js";
 
-// Initial inventory per tier (demo values).
+// tickets created per tier
 const INVENTORY: Record<string, number> = { VIP: 50, FRONT_ROW: 100, GA: 500 };
 
 async function main() {
@@ -15,7 +15,7 @@ async function main() {
        ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, price_cents = EXCLUDED.price_cents`,
       [t.code, t.name, t.priceCents],
     );
-    // Seed only once per tier.
+    // only seed a tier if it has no tickets yet
     await pool.query(
       `INSERT INTO tickets (tier) SELECT $1 FROM generate_series(1, $2)
        WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE tier = $1)`,
@@ -25,4 +25,7 @@ async function main() {
   console.log("migration + seed complete");
   await pool.end();
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

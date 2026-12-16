@@ -13,9 +13,9 @@ React + TypeScript frontend, Node.js + TypeScript (Express) backend, Postgres.
 Requires Node 24.24.0 (`nvm install && nvm use` reads `.nvmrc`) and Docker.
 
 ```bash
-# Database: `postgres` on the existing local Postgres container (port 5434).
-# Set DATABASE_URL in backend/.env (see backend/.env.example).
-# No local Postgres? `docker compose up -d` starts one on 5433; point DATABASE_URL at it.
+# Database: `ticket_booking` on the existing local Postgres container (port 5434).
+# Set DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD in backend/.env (see backend/.env.example).
+# No local Postgres? `docker compose up -d` starts one on 5433; point DB_PORT at it.
 cd backend && npm install && npm run migrate && npm run dev     # API on :4000
 cd frontend && npm install && npm run dev                       # UI on :5173
 ```
