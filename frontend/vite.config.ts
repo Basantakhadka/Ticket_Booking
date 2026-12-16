@@ -1,8 +1,11 @@
-import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv } from "vite";
 
-// Dev proxy so the browser talks to /api on the same origin (no CORS in dev).
-export default defineConfig({
-  plugins: [react()],
-  server: { port: 5173, proxy: { "/api": "http://localhost:4000" } },
+// the proxy follows PORT from backend/.env, so the two can't get out of sync
+export default defineConfig(({ mode }) => {
+  const backendPort = loadEnv(mode, "../backend", "").PORT ?? "4000";
+  return {
+    plugins: [react()],
+    server: { port: 5173, proxy: { "/api": `http://localhost:${backendPort}` } },
+  };
 });
